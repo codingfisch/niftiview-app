@@ -185,18 +185,25 @@ async function openFiles(files) {
   openDicom(files);
 }
 
+let addingCells = Promise.resolve();
 // further images of the grid, after the cells there are (Max samples of them are shown per page;
 // files that are no NIfTI are left out)
 async function addCells(files) {
-  for (const f of files) {
-    if (X.nv_app_cells(h) >= X.nv_app_max_cells(h)) break;
-    const buf = new Uint8Array(await f.arrayBuffer()), p = put(buf);
-    if (!p) { alert("out of memory"); break; }
-    const c = await withHdr(f, () => X.nv_app_cell_add(h, p, buf.length));   // on success wasm owns p
-    if (c < 0) { X.free(p); continue; }
-    const [np, nn] = encode(f.name); X.nv_app_cell_title(h, c, np, nn); X.free(np);
-  }
-  send(EV.resize, cv.width, cv.height);
+  let done;
+  const prev = addingCells;
+  addingCells = new Promise(r => done = r);
+  await prev;
+  try {
+    for (const f of files) {
+      if (X.nv_app_cells(h) >= X.nv_app_max_cells(h)) break;
+      const buf = new Uint8Array(await f.arrayBuffer()), p = put(buf);
+      if (!p) { alert("out of memory"); break; }
+      const c = await withHdr(f, () => X.nv_app_cell_add(h, p, buf.length));   // on success wasm owns p
+      if (c < 0) { X.free(p); continue; }
+      const [np, nn] = encode(f.name); X.nv_app_cell_title(h, c, np, nn); X.free(np);
+    }
+    send(EV.resize, cv.width, cv.height);
+  } finally { done(); }
 }
 // "Add to grid" (the drop popup)
 const appendFiles = files => addCells(pairUp([...files]).sort(byName));
@@ -468,26 +475,35 @@ function toolStatus(text) {
   const [p, n] = encode(text); X.nv_app_tool_status(h, p, n); X.free(p);
   send(EV.resize, cv.width, cv.height);
 }
+function readCell(k = -1) {
+  const lp = X.malloc(4), p = X.nv_app_cell_nifti(h, k, lp) >>> 0, n = new Uint32Array(X.memory.buffer, lp, 1)[0];
+  const np = p ? X.nv_app_cell_name(h, k, lp) >>> 0 : 0, nn = new Uint32Array(X.memory.buffer, lp, 1)[0];
+  const name = np ? new TextDecoder().decode(mem(np, nn)) : "image";
+  X.free(lp);
+  if (!p) throw new Error("out of memory");
+  const data = new Uint8Array(X.memory.buffer.slice(p, p + n)); X.free(p);
+  return { name, data };
+}
 async function runTool(i) {
   const t = tools[i];
   if (!t || !opened) return;
   if (toolBusy) return toolStatus("busy, try again when it is done");
-  const lp = X.malloc(4), p = X.nv_app_cell_nifti(h, -1, lp) >>> 0, n = new Uint32Array(X.memory.buffer, lp, 1)[0];
-  const np = p ? X.nv_app_cell_name(h, -1, lp) >>> 0 : 0, nn = new Uint32Array(X.memory.buffer, lp, 1)[0];
-  const name = np ? new TextDecoder().decode(mem(np, nn)) : "image";
-  X.free(lp);
-  if (!p) return alert("out of memory");
-  const data = new Uint8Array(X.memory.buffer.slice(p, p + n)); X.free(p);
+  await addingCells;
+  let cell;
+  try { cell = readCell(-1); } catch (err) { return alert(err.message); }
   toolBusy = true;
-  try { await t.run({ name, data }); } catch (err) { toolStatus(t.name + ": " + (err.message || err)); }
+  try { await t.run(cell); } catch (err) { toolStatus(t.name + ": " + (err.message || err)); }
   finally { toolBusy = false; }
 }
 const toFile = (data, name) => data instanceof File ? data : new File([data], name);
 window.niftiview = {
   registerTool(name, run) { tools.push({ name, run }); setTools(); },
   status: toolStatus,   // the line under the tool buttons; "" hides it
+  cellCount: () => h ? X.nv_app_cells(h) : 0,
+  cell: k => readCell(k),
   // NIfTI bytes (any format the viewer reads) or a File; the overlay goes over every image
   addOverlay: (data, name) => addOverlay(toFile(data, name)),
+  setCellOverlay: async (slot, k, data, name) => { await overlayCell(slot, k, toFile(data, name)); send(EV.resize, cv.width, cv.height); },
   addImage: (data, name) => addCells([toFile(data, name)]),   // into the grid
   open: (data, name) => openFiles([toFile(data, name)]),   // instead of what is shown
 };
