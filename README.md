@@ -13,6 +13,8 @@ NiftiView is a medical 3D image viewer **made for amateurs** 👨, **clinicians*
 
 Supports NIfTI (`.nii`, `.nii.gz`, `.nii.zst`, `.hdr`/`.img`), Analyze and DICOM.
 
+Use it [in the browser](https://codingfisch.github.io/niftiview-app/) or install it:
+
 ## Installation 🛠️
 <details>
 <summary><b>Windows</b></summary>
