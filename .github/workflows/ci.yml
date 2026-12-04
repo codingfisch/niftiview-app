@@ -1,0 +1,67 @@
+name: ci
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  pull_request:
+    paths-ignore: ['**.md']
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/zig
+      - name: System packages (cached, no apt-get update)
+        uses: awalsh128/cache-apt-pkgs-action@v2
+        with:
+          packages: libx11-dev xvfb libxtst6 imagemagick desktop-file-utils shared-mime-info
+          version: 1
+      - uses: astral-sh/setup-uv@v10.4.0   # setup-uv has no floating major tags since v8
+        with: { enable-cache: false }   # no lockfile to key a cache on
+      # one zig build per optimize mode: the steps of one invocation build in parallel
+      - name: Unit tests, the GUI and the wasm viewer (Debug; wasm is .small)
+        run: zig build test gui wasm
+      - name: CLI, niftiview-probe and the library's fixtures
+        run: zig build install probe -Doptimize=ReleaseFast
+      - name: Viewer tests on the library's fixtures and a generated DICOM folder
+        run: |
+          uv venv /tmp/venv
+          uv pip install --python /tmp/venv numpy pillow pydicom playwright
+          /tmp/venv/bin/python -m playwright install --with-deps chromium
+          node web/build.mjs
+          /tmp/venv/bin/python tests/viewer_test.py make-dicom /tmp/dcm
+          node tests/wasm_test.mjs app zig-out/testdata  # the wasm viewer's frames = the CLI's
+          node tests/wasm_test.mjs dicom /tmp/dcm
+          /tmp/venv/bin/python tests/viewer_test.py browser-app zig-out/testdata/orient0.nii.gz
+          /tmp/venv/bin/python tests/viewer_test.py browser-dicom /tmp/dcm
+          /tmp/venv/bin/python tests/viewer_test.py browser-pair zig-out/testdata/n1_le_f32.nii.gz
+          xvfb-run -a -s "-screen 0 1100x800x24" \
+            /tmp/venv/bin/python tests/viewer_test.py gui zig-out/testdata/orient0.nii.gz /tmp/dcm
+      - name: Self-install into a scratch home (src/native/install.zig)
+        run: |
+          export HOME=$(mktemp -d) XDG_DATA_HOME=
+          zig-out/bin/niftiview-gui --install
+          test -x ~/.local/bin/niftiview-gui
+          desktop-file-validate ~/.local/share/applications/niftiview.desktop
+          grep -q 'application/x-nifti' ~/.local/share/mime/globs2
+          ~/.local/bin/niftiview-gui --install   # the installed copy refreshes itself
+          ~/.local/bin/niftiview-gui --uninstall
+          test ! -e ~/.local/bin/niftiview-gui
+          test ! -e ~/.local/share/applications/niftiview.desktop
+      # browser-data needs the templates and atlases, so it is not run here
+
+  cross:
+    # only compiles: running the Windows and macOS windows needs their runners
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        target: [x86_64-windows, aarch64-windows, x86_64-macos, aarch64-macos]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/zig
+      - run: zig build gui install -Dtarget=${{ matrix.target }} -Doptimize=ReleaseSafe

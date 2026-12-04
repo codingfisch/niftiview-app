@@ -1,0 +1,26 @@
+# replaces mlugg/setup-zig, which still runs on the deprecated Node 20
+name: zig
+description: Install Zig from ziglang.org, the toolchain cached per version and arch
+inputs:
+  version:
+    default: 0.17.1
+runs:
+  using: composite
+  steps:
+    - id: dir
+      shell: bash
+      run: |
+        arch=$([ "$RUNNER_ARCH" = ARM64 ] && echo aarch64 || echo x86_64)
+        echo "name=zig-$arch-linux-${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+    - id: cache
+      uses: actions/cache@v6
+      with:
+        path: ${{ runner.tool_cache }}/${{ steps.dir.outputs.name }}
+        key: ${{ steps.dir.outputs.name }}
+    - if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        curl -fsSL --retry 3 https://ziglang.org/download/${{ inputs.version }}/${{ steps.dir.outputs.name }}.tar.xz |
+          tar -xJ -C "$RUNNER_TOOL_CACHE"
+    - shell: bash
+      run: echo "$RUNNER_TOOL_CACHE/${{ steps.dir.outputs.name }}" >> "$GITHUB_PATH"

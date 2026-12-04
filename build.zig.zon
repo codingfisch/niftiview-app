@@ -1,0 +1,14 @@
+.{
+    .name = .niftiview_app,
+    .version = "2.0.0",
+    .minimum_zig_version = "0.17.1",
+    .fingerprint = 0x3b020dadd10f4fbb,
+    .dependencies = .{
+        // the library (codingfisch/niftiview v2.0.0)
+        .niftiview = .{
+            .url = "git+https://github.com/codingfisch/niftiview?ref=v2.0.0#176ba9ccdd8ad1b4963539794300228f362fea42",
+            .hash = "niftiview-2.0.0-nTjv2EEIDQAIahX4iDed9e_7cQHiXFi6Ji5ZrUDYmQMB",
+        },
+    },
+    .paths = .{ "build.zig", "build.zig.zon", "src" },
+}

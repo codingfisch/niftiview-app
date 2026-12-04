@@ -1,0 +1,65 @@
+# push a tag vX.Y.Z: every binary, unpackaged, plus src/native/install.{sh,ps1} in a GitHub release
+name: release
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    # the X11 GUI links the system's glibc: built with 2.35 it runs on Ubuntu 22.04+, Debian 12+
+    strategy:
+      matrix:
+        include:
+          - { runner: ubuntu-22.04, arch: x86_64 }
+          - { runner: ubuntu-22.04-arm, arch: aarch64 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/zig
+      - run: sudo apt-get update && sudo apt-get install -y libx11-dev
+      - run: |
+          zig build gui -Doptimize=ReleaseSafe
+          mkdir dist && cp zig-out/bin/niftiview-gui dist/niftiview-gui-linux-${{ matrix.arch }}
+          # the CLI needs no libc: a static binary for any Linux
+          zig build -Doptimize=ReleaseFast -Dtarget=${{ matrix.arch }}-linux
+          cp zig-out/bin/niftiview dist/niftiview-linux-${{ matrix.arch }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist/*
+
+  cross:
+    # Windows and macOS need neither SDKs nor runners (win32.zig has no libc, cocoa.zig dlopens)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/zig
+      - run: |
+          mkdir dist
+          for t in x86_64-windows aarch64-windows x86_64-macos aarch64-macos; do
+            arch=${t%%-*}; os=${t#*-}; ext=; [ "$os" = windows ] && ext=.exe
+            zig build gui -Dtarget=$t -Doptimize=ReleaseSafe
+            cp zig-out/bin/niftiview-gui$ext dist/niftiview-gui-$os-$arch$ext
+            zig build -Dtarget=$t -Doptimize=ReleaseFast
+            cp zig-out/bin/niftiview$ext dist/niftiview-$os-$arch$ext
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cross
+          path: dist/*
+
+  release:
+    needs: [linux, cross]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { path: dist, merge-multiple: true }
+      - run: |
+          (cd dist && sha256sum * > SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" dist/* src/native/install.sh src/native/install.ps1 --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -1,0 +1,32 @@
+# manual only while the repository is private: a Pages site is public even when its repository is
+# not. First set Settings > Pages > Source to GitHub Actions. No data is deployed (the page fetches
+# it from the public niftiview repository)
+name: pages
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/zig
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - run: zig build wasm && node web/build.mjs
+      - uses: actions/upload-pages-artifact@v5
+        with: { path: zig-out/web }
+      - id: deployment
+        uses: actions/deploy-pages@v5

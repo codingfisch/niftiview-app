@@ -4,40 +4,53 @@ NiftiView is a medical 3D image viewer **made for amateurs** 👨, **clinicians*
 
 **Highlight features** for each user group are
 
-- 👨 **Drag&Drop** to easily **view multiple** 3D images in a **beautiful layout** and save as a **GIF**
-- 👩‍⚕️ **Shortcuts** to quickly set up **optimal contrasts** by intensity windowing and **histogram equalization**
-- 👨‍🔬 **Custom image layers and overlays** (crosshair, colorbar...) to create **publication-ready figures**
-- 👩‍💻 Usable via **Python and Command Line Interface** (take a look at [the underlying Python package](https://github.com/codingfisch/niftiview))
+- 👨 **Drag&Drop** to easily **view multiple** 3D images in a **beautiful layout**, natively or **in the browser** (nothing leaves your machine)
+- 👩‍⚕️ **Shortcuts** to quickly set up **optimal contrasts** by intensity windowing (right-drag) and **histogram equalization**
+- 👨‍🔬 **Overlays, atlases and annotations** (crosshair, colorbar, titles...) exported as **PNG or SVG** to create **publication-ready figures**
+- 👩‍💻 Usable via **Python and Command Line Interface**: the app installs the `niftiview` command, which draws the exact same pictures
 
-![niftiview](https://github.com/user-attachments/assets/c665efa5-a6d9-4732-854f-a595e9b731dd)
+[![NiftiView: drop files, set the contrast, add an atlas, export an SVG. Click to try it in your browser](tests/niftiview.avif)](https://codingfisch.github.io/niftiview-app/)
 
-Besides these highlights, NiftiView also **covers the basics**
-- 💾 Supports **NIfTI** `.nii`/`.nii.gz`, **NumPy** `.npy`, **DICOM** and some **older 3D image formats**
-- 🖼️ **High image quality** via Lanczos interpolation
-- 📥 **Easy installation** for Windows and Linux: [**Download**](https://github.com/codingfisch/niftiview-app/releases), unzip, double-click 🏁
-
-Learn how to use NiftiView via [the **YouTube-Tutorial**](https://youtu.be/OVUy_wd98Ps) 💡
+Supports NIfTI (`.nii`, `.nii.gz`, `.nii.zst`, `.hdr`/`.img`), Analyze and DICOM.
 
 ## Installation 🛠️
-### Windows 🪟 or Linux 🐧
-Download the app [**here**](https://github.com/codingfisch/niftiview-app/releases), unzip the downloaded file and double-click either
-- NiftiView.exe (+ ignore potential virus alert, if you are using Windows)
-- NiftiView.bin (+ previously run `chmod +x NiftiView.bin` in a terminal, if you are using Linux) 
+<details>
+<summary><b>Windows</b></summary>
 
-to run NiftiView 🧠 If you like it, check out [this short manual](https://github.com/codingfisch/niftiview-app/blob/main/install.md) to finalize the installation 🛠️
-### The Python way 🐍
-Users of macOS 🍏 and/or [Pythonistas](https://en.wiktionary.org/wiki/Pythonista) just **install it in the terminal** via
-```bash
-pip install niftiview-app
+```powershell
+irm https://github.com/codingfisch/niftiview-app/releases/latest/download/install.ps1 | iex
 ```
-and **run it** via
-```bash
-niftiview-app
-```
-Some extra steps to make NiftiView feel like a macOS app are provided [here](https://github.com/codingfisch/niftiview-app/blob/main/install.md) 🛠️
+This adds NiftiView to the Start menu, opens `.nii` files on double-click and installs the `niftiview` command.
+Or [download](https://github.com/codingfisch/niftiview-app/releases) `niftiview-gui` and run it with `--install`. Uninstall: `--uninstall`.
+</details>
 
-### Bugfixes 🐛
-- If the app does not start, missing system packages (like `tkinter` or `cairo`) can be the issue. To fix that:
-  - On Linux: Run `sudo apt install python3-tk libcairo2-dev pkg-config python3-dev`
-  - On macOS (Homebrew): Run `brew install python-tk@3.12 cairo pkg-config` (matching your Python version)
-- If the app [looks grainy](https://github.com/ContinuumIO/anaconda-issues/issues/6833) in a conda env, run `conda install -c conda-forge tk=*=xft_*` to fix it
+<details>
+<summary><b>Linux</b></summary>
+
+```bash
+curl -fsSL https://github.com/codingfisch/niftiview-app/releases/latest/download/install.sh | sh
+```
+This adds NiftiView to your app menu, opens `.nii` files on double-click and installs the `niftiview` command.
+Or [download](https://github.com/codingfisch/niftiview-app/releases) `niftiview-gui` and run it with `--install`. Uninstall: `--uninstall`.
+</details>
+
+<details>
+<summary><b>macOS</b></summary>
+
+No installer yet. [Download](https://github.com/codingfisch/niftiview-app/releases) `niftiview-gui`, `chmod +x` it and allow it in System Settings > Privacy & Security (unsigned), or use the browser viewer 🌐.
+</details>
+
+## Usage 💡
+Drop files on the window or run `niftiview-gui 'data/sub-*/anat/*T1w.nii.gz'` to view them in a grid.
+
+| key | does |
+|---|---|
+| `a` / `c` / `s` / `l` | axial / coronal / sagittal / next layout |
+| arrows, wheel, two-finger drag | move through the slices |
+| right-drag (touch: hold, then drag), `e` | intensity window, histogram equalization |
+| `m` / `o` | next colormap / add overlay |
+| double-click or double-tap / Esc | single image / back to grid |
+| `p` | sidebar |
+| Ctrl+S | export PNG / SVG |
+
+All shortcuts: `niftiview-gui --help`. Templates and atlases (e.g. ch2, AAL3) download on first use.

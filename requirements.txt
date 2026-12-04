@@ -1,5 +1,0 @@
-niftiview>=1.0.0,<2
-pillow<12
-sv-ttk
-tkinterdnd2>=0.4
-dcm2niix

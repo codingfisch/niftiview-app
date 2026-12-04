@@ -1,0 +1,491 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src blob: data:; connect-src 'self' https://raw.githubusercontent.com; form-action 'none'; base-uri 'none'">
+<title>niftiview</title>
+<link rel="icon" href="data:image/png;base64,__ICON_BASE64__">
+<style>
+  html, body { margin:0; height:100%; background:#000; color:#888; font:14px system-ui, sans-serif; }
+  canvas { position:fixed; inset:0; width:100vw; height:100vh; touch-action:none; -webkit-touch-callout:none; user-select:none; image-rendering:pixelated; display:none; }
+  #hint { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; text-align:center; }
+</style>
+</head>
+<body>
+<div id="hint">Drop NIfTI files (several are shown side by side; a .hdr together with its .img) or a DICOM folder here, or click to pick files. Everything else is in the sidebar on the left. Nothing is uploaded.</div>
+<canvas id="cv"></canvas>
+<input id="file" type="file" hidden multiple>
+<input id="ovfile" type="file" hidden multiple>
+<script>
+"use strict";
+// Platform layer only: forwards DOM events to the wasm App (src/app.zig), blits its framebuffer
+// and does what the app asks for (file pickers, DICOM series, overlay buffers). No viewer logic
+// here. The wasm is fetched from this page's own origin. The templates and atlases are the public
+// niftiview repository's data folder (raw.githubusercontent.com sends CORS headers), or data/ next
+// to the page when it has an index.txt (`node web/build.mjs <dir>`, for offline use and the tests).
+const publicData = "https://raw.githubusercontent.com/codingfisch/niftiview/v2.0.0/bindings/python/niftiview/data/niftis/";
+const dataFiles = "templates/ch2 templates/mni152 templates/T1 atlases/aal3 atlases/hammers atlases/ibsr atlases/julichbrain atlases/lpba40 atlases/mori atlases/neuromorphometrics atlases/Schaefer2018_100Parcels_17Networks_order atlases/suit".split(" ");   // keep in step with `datadir.files` in src/native/datadir.zig
+let dataBase = publicData;
+const wasmModule = WebAssembly.compileStreaming(fetch("niftiview.wasm"));
+const instance = async () => X ??= (await WebAssembly.instantiate(await wasmModule, {})).exports;
+let library = { templates: [], atlases: [] };   // names in data/templates/<name>.nii.gz and data/atlases/<name>.nii.gz
+const $ = id => document.getElementById(id);
+const cv = $("cv"), gl = cv.getContext("webgl2", { alpha: false, antialias: false, depth: false }), ctx = gl ? null : cv.getContext("2d");
+let X, h = 0, scheduled = false, opened = false, opening = false;   // h: the viewer (nv_app_start), kept for the page's lifetime; it holds every file it shows
+// opening: an open has started (a DICOM folder converts for a while before `opened`); the start's ch2 then stays away
+const byName = (a, b) => { const x = a.webkitRelativePath || a.name, y = b.webkitRelativePath || b.name; return x < y ? -1 : x > y ? 1 : 0; };
+const say = msg => { if (opened) return alert(msg); $("hint").style.display = "flex"; $("hint").textContent = msg; };   // the hint until an image shows
+const mem = (p, n) => new Uint8Array(X.memory.buffer, p, n);
+const put = (buf) => { const p = X.malloc(buf.length || 1); if (p) mem(p, buf.length).set(buf); return p; };
+// NIfTI pairs / Analyze images (x.hdr + x.img, also .gz / .zst): the .img stands for both (its
+// `hdr` is the .hdr), a matched .hdr is dropped
+const pairKey = f => { const m = f.name.match(/^(.*)\.(hdr|img)(\.gz|\.zst)?$/i); return m && [(f.webkitRelativePath || f.name).slice(0, -f.name.length) + m[1], m[2].toLowerCase()]; };
+function pairUp(files) {
+  const keys = files.map(pairKey), hdrs = new Map(), imgs = new Set();
+  keys.forEach((k, i) => k && (k[1] === "hdr" ? hdrs.set(k[0], files[i]) : imgs.add(k[0])));
+  return files.filter((f, i) => { const k = keys[i]; if (k && k[1] === "img") f.hdr = hdrs.get(k[0]); return !(k && k[1] === "hdr" && imgs.has(k[0])); });
+}
+// runs a load of `f` (one of the 4), handing wasm the .hdr of a pair first; wasm does not keep it
+async function withHdr(f, load) {
+  if (!f.hdr) return load();
+  const hp = put(new Uint8Array(await f.hdr.arrayBuffer()));
+  if (hp) X.nv_set_hdr(hp, f.hdr.size);
+  try { return load(); } finally { if (hp) X.free(hp); }
+}
+
+// The framebuffer as an ImageData viewing wasm memory (no copy); rebuilt when the framebuffer
+// moves, memory grows or the canvas is resized (which clears it). Otherwise only the regions the
+// app rewrote are put.
+let img = null, dirtyP = 0;
+const maxDirty = 64;
+function draw() {
+  scheduled = false;
+  const t0 = performance.now();
+  const p = X.nv_app_draw(h) >>> 0;
+  if (!p) return;
+  X.nv_app_frame_ms(h, performance.now() - t0);
+  const w = cv.width, ht = cv.height;
+  dirtyP ||= X.malloc(maxDirty * 16);   // before the check: it can grow memory, which detaches img's buffer
+  if (img && img.data.buffer === X.memory.buffer && img.data.byteOffset === p && img.width === w && img.height === ht) {
+    const n = dirtyP ? X.nv_app_dirty(h, dirtyP, maxDirty) : -1;
+    if (n >= 0) {
+      const r = new Uint32Array(X.memory.buffer, dirtyP, n * 4);
+      for (let k = 0; k < n * 4; k += 4) blit(r[k], r[k + 1], r[k + 2], r[k + 3]);
+      return gl?.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+  } else img = new ImageData(new Uint8ClampedArray(X.memory.buffer, p, w * ht * 4), w, ht);
+  blit(0, 0, w, ht);
+  gl?.drawArrays(gl.TRIANGLES, 0, 3);
+}
+// With WebGL2 (in Safari much faster than putImageData) a region goes into a texture straight from
+// wasm memory and one triangle draws the texture 1:1. The view spans only the region's bytes:
+// WebKit copies the whole view per call.
+function blit(x, y, rw, rh) {
+  if (!gl) return ctx.putImageData(img, 0, 0, x, y, rw, rh);
+  const w = img.width, v = new Uint8Array(X.memory.buffer, img.data.byteOffset + (y * w + x) * 4, ((rh - 1) * w + rw) * 4);
+  gl.pixelStorei(gl.UNPACK_ROW_LENGTH, w);
+  if (rw < w || rh < img.height) return gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, rw, rh, gl.RGBA, gl.UNSIGNED_BYTE, v);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, rw, rh, 0, gl.RGBA, gl.UNSIGNED_BYTE, v);
+  gl.viewport(0, 0, rw, rh);
+}
+function glInit() {
+  const prog = gl.createProgram();
+  for (const [type, src] of [[gl.VERTEX_SHADER, "void main() { gl_Position = vec4(float(gl_VertexID & 1) * 4.0 - 1.0, float(gl_VertexID >> 1) * 4.0 - 1.0, 0, 1); }"],
+    [gl.FRAGMENT_SHADER, "uniform sampler2D t; out vec4 c; void main() { c = vec4(texelFetch(t, ivec2(gl_FragCoord.x, float(textureSize(t, 0).y) - gl_FragCoord.y), 0).rgb, 1); }"]]) {
+    const s = gl.createShader(type); gl.shaderSource(s, "#version 300 es\nprecision highp float;\n" + src); gl.compileShader(s); gl.attachShader(prog, s);
+  }
+  gl.linkProgram(prog); gl.useProgram(prog);
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture()); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+}
+if (gl) {
+  glInit();
+  cv.addEventListener("webglcontextlost", e => e.preventDefault());   // so that it is restored
+  cv.addEventListener("webglcontextrestored", () => { glInit(); img = null; if (h) send(EV.resize, cv.width, cv.height); });
+}
+let repeatT = 0;   // the timer of a held -/+ button (EV.repeat, nv_app_repeat_ms)
+// the event kinds of nv_app_event (src/wasm.zig)
+const EV = { resize: 0, down: 1, move: 2, up: 3, wheel: 4, scale: 5, peek: 6, right: 7, repeat: 8, double: 9 };
+function send(kind, a = 0, b = 0) {
+  X.nv_app_event(h, kind, a, b);
+  if (kind === EV.down || kind === EV.up || kind === EV.repeat) {
+    clearTimeout(repeatT);
+    const ms = X.nv_app_repeat_ms(h);
+    repeatT = ms >= 0 ? setTimeout(() => send(EV.repeat), ms) : 0;
+  }
+  update();
+}
+// after an event: draw on the next frame, and do what the app asked for (its requests, app.Request,
+// by name)
+function update() {
+  if (!scheduled) { scheduled = true; requestAnimationFrame(draw); }
+  const ap = X.malloc(4);
+  for (let p; (p = X.nv_app_request(h, ap) >>> 0);) request(cstr(p), new Uint32Array(X.memory.buffer, ap, 1)[0]);
+  X.free(ap);
+}
+function request(name, arg) {
+  ({
+    open_file: () => $("file").click(),
+    add_overlay: () => $("ovfile").click(),
+    series: () => openSeries(arg),
+    save_picture: savePicture,
+    fullscreen: () => arg ? document.documentElement.requestFullscreen?.().catch(() => X.nv_app_set_fullscreen(h, 0)) : document.fullscreenElement && document.exitFullscreen(),
+    open_url: openHomepage,
+    open_template: () => openTemplate(arg),
+    add_atlas: () => addAtlas(arg),
+    drop_image: () => openDropped(openFiles),
+    drop_grid: () => openDropped(appendFiles),
+    drop_overlay: () => openDropped(addOverlays),
+    drop_cancel: () => { dropped = null; },
+    tool: () => runTool(arg),
+  })[name]?.();
+}
+const cstr = p => { const m = new Uint8Array(X.memory.buffer, p); return new TextDecoder().decode(m.subarray(0, m.indexOf(0))); };
+const pos = e => { const r = cv.getBoundingClientRect(); return [Math.round((e.clientX - r.left) * cv.width / r.width), Math.round((e.clientY - r.top) * cv.height / r.height)]; };
+const resize = () => { img = null; cv.width = Math.max(1, Math.round(innerWidth * devicePixelRatio)); cv.height = Math.max(1, Math.round(innerHeight * devicePixelRatio)); if (h) { send(EV.scale, Math.round(devicePixelRatio * 100)); send(EV.resize, cv.width, cv.height); } };   // UI scale = devicePixelRatio x 100 (zoom changes it and fires resize)
+const encode = s => { const b = new TextEncoder().encode(s), p = put(b); return [p, b.length]; };
+
+// the viewer, made once (on the placeholder volume, which the first file replaces) with the saved
+// preferences and the library
+async function viewer() {
+  await instance();
+  if (h) return true;
+  h = X.nv_app_start(cv.width || 1, cv.height || 1);
+  if (!h) { say("cannot start viewer (out of memory)"); return false; }
+  loadPrefs();
+  setLibrary();
+  setTools();
+  return true;
+}
+// after a base image was opened: the viewer shows (instead of the hint), named `title`
+function shown(title) {
+  opened = true;
+  $("hint").style.display = "none"; cv.style.display = "block";
+  const [np, nn] = encode(title); X.nv_app_cell_title(h, 0, np, nn); X.free(np);
+  resize(); send(EV.resize, cv.width, cv.height);
+}
+
+async function openFiles(files) {
+  files = pairUp([...files]); if (!files.length) return;
+  opening = true;
+  if (!await viewer()) return;
+  // NIfTI files are shown directly, several side by side (sorted by name); anything nv_app_open
+  // cannot read is tried as DICOM
+  if (files.length > 1) files.sort(byName);
+  const buf = new Uint8Array(await files[0].arrayBuffer()), p = put(buf);
+  if (!p) return say("out of memory (file too large for 32-bit wasm?)");
+  const r = await withHdr(files[0], () => X.nv_app_open(h, p, buf.length));   // on success wasm owns p
+  if (r === 0) { shown(files[0].name); return addCells(files.slice(1)); }
+  X.free(p);
+  if (r === 3) return say("out of memory (file too large for 32-bit wasm?)");
+  openDicom(files);
+}
+
+// further images of the grid, after the cells there are (Max samples of them are shown per page;
+// files that are no NIfTI are left out)
+async function addCells(files) {
+  for (const f of files) {
+    if (X.nv_app_cells(h) >= X.nv_app_max_cells(h)) break;
+    const buf = new Uint8Array(await f.arrayBuffer()), p = put(buf);
+    if (!p) { alert("out of memory"); break; }
+    const c = await withHdr(f, () => X.nv_app_cell_add(h, p, buf.length));   // on success wasm owns p
+    if (c < 0) { X.free(p); continue; }
+    const [np, nn] = encode(f.name); X.nv_app_cell_title(h, c, np, nn); X.free(np);
+  }
+  send(EV.resize, cv.width, cv.height);
+}
+// "Add to grid" (the drop popup)
+const appendFiles = files => addCells(pairUp([...files]).sort(byName));
+async function overlayCell(slot, k, file) {
+  const buf = new Uint8Array(await file.arrayBuffer()), p = put(buf);
+  if (!p) return alert("out of memory");
+  if (await withHdr(file, () => X.nv_app_overlay_cell(h, slot, k, p, buf.length)) < 0) { X.free(p); return alert(file.name + ": cannot add overlay"); }
+  const [np, nn] = encode(file.name); X.nv_app_overlay_cell_name(h, slot, k, np, nn); X.free(np);
+}
+// an overlay layer, one file over every image, one file per image paired by name order, or one
+// image repeated once per file
+async function addOverlays(files) {
+  files = pairUp([...files]).sort(byName);
+  if (!h || !files.length) return;
+  if (X.nv_app_cells(h) === 1 && files.length > 1)
+    while (X.nv_app_cells(h) < Math.min(files.length, X.nv_app_max_cells(h)) && X.nv_app_cell_dup(h) >= 0);   // with its title
+  const n = X.nv_app_cells(h);
+  if (files.length !== 1 && files.length < n) return alert(files.length + " overlay files for " + n + " images: give one, or one per image");
+  const slot = await addOverlay(files[0]);
+  if (slot === undefined || slot < 0) return;
+  if (files.length > 1) for (let c = 1; c < n; c++) await overlayCell(slot, c, files[c]);
+  send(EV.resize, cv.width, cv.height);
+}
+
+// a DICOM folder: its files are converted, then the viewer holds the result and the files (the
+// series switch within it: nv_app_series)
+async function openDicom(files) {
+  const ptrs = [];
+  const fail = msg => { X.nv_dicom_release(); for (const p of ptrs) X.free(p); say(msg); };
+  for (const f of files) {
+    const buf = new Uint8Array(await f.arrayBuffer()), p = put(buf);
+    if (!p) return fail("out of memory");
+    ptrs.push(p);
+    if (X.nv_dicom_add(p, buf.length) < 0) return fail("out of memory");
+  }
+  const k = X.nv_dicom_convert();
+  if (k <= 0) return fail(k < 0 ? "not a readable DICOM series" : files.length === 1 ? files[0].name + ": not a NIfTI or DICOM file" : "no DICOM series found");
+  const r = X.nv_app_open_dicom(h, 0);
+  if (r) return fail(r === 3 ? "out of memory" : "series 0: cannot open");
+  shown(files.length === 1 ? files[0].name : files.length + " files");   // the menu names the series
+}
+function openSeries(i) {
+  if (X.nv_app_series(h, i)) return alert("series " + i + ": cannot open");
+  send(EV.resize, cv.width, cv.height);
+}
+
+async function addOverlay(file) {
+  if (!h) return;
+  const buf = new Uint8Array(await file.arrayBuffer()), p = put(buf);
+  if (!p) return alert("out of memory");
+  const slot = await withHdr(file, () => X.nv_app_overlay_add(h, p, buf.length));   // on success wasm owns p
+  if (slot < 0) { X.free(p); return alert(file.name + ": cannot add overlay (error " + -slot + ")"); }
+  const [np, nn] = encode(file.name); X.nv_app_overlay_name(h, slot, np, nn); X.free(np);
+  send(EV.resize, cv.width, cv.height);
+  return slot;
+}
+
+// files made by wasm (malloc'd, length written to a u32), made after the save dialog (where the
+// browser has one: Chromium), else a download. `types`: the file types the dialog offers,
+// [description, mime, extension]; `make(lp, name)` gets the chosen file name.
+async function download(make, name, types, err) {
+  let file = null;
+  if (window.showSaveFilePicker) try {
+    file = await showSaveFilePicker({ suggestedName: name, types: types.map(([description, mime, ext]) => ({ description, accept: { [mime]: [ext] } })) });
+    name = file.name;
+  } catch (e) { if (e.name === "AbortError") return; }   // cancelled; any other failure (no user gesture, sandboxed frame): download instead
+  const type = (types.find(t => name.toLowerCase().endsWith(t[2])) || types[0])[1];
+  const lp = X.malloc(4), tp = make(lp, name) >>> 0;
+  if (!tp) { X.free(lp); return alert(err); }
+  const n = new Uint32Array(X.memory.buffer, lp, 1)[0];
+  const data = new Uint8Array(X.memory.buffer.slice(tp, tp + n)); X.free(tp); X.free(lp);
+  if (file) try { const w = await file.createWritable(); await w.write(data); return await w.close(); }
+  catch (e) { return alert(err + ": " + e.message); }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([data], { type })); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+// preferences (colormap, annotations, ...) are kept in localStorage: saved when the viewer closes
+// or the page is left, applied to the next one
+const PREFS = "niftiview-config";
+function savePrefs() {
+  if (!h) return;
+  const lp = X.malloc(4), p = X.nv_app_config(h, lp) >>> 0, n = new Uint32Array(X.memory.buffer, lp, 1)[0]; X.free(lp);
+  if (!p) return;
+  try { localStorage.setItem(PREFS, new TextDecoder().decode(mem(p, n))); } catch {}
+  X.free(p);
+}
+function loadPrefs() {
+  let t = null; try { t = localStorage.getItem(PREFS); } catch {}
+  if (!t) return;
+  const [p, n] = encode(t); X.nv_app_config_apply(h, p, n); X.free(p);
+}
+addEventListener("pagehide", savePrefs);
+// the picture on screen (panels, colour bar, annotations): SVG when the chosen name ends in .svg,
+// else PNG (without a save dialog: PNG)
+const savePicture = () => download((lp, name) => {
+  const p = X.nv_app_picture(h, name.toLowerCase().endsWith(".svg") ? 1 : 0, lp);
+  send(EV.resize, cv.width, cv.height);   // the picture was drawn without UI: repaint
+  return p;
+}, "niftiview.png", [["PNG image", "image/png", ".png"], ["SVG image", "image/svg+xml", ".svg"]], "cannot save the image");
+function openHomepage() {
+  const lp = X.malloc(4), p = X.nv_app_homepage(lp) >>> 0, n = new Uint32Array(X.memory.buffer, lp, 1)[0]; X.free(lp);
+  window.open(new TextDecoder().decode(mem(p, n)), "_blank", "noopener");
+}
+// dropped folders are walked recursively (webkitGetAsEntry)
+async function entryFiles(entry, out) {
+  if (entry.isFile) { out.push(await new Promise((ok, no) => entry.file(ok, no))); return; }
+  const rd = entry.createReader();
+  for (;;) {
+    const batch = await new Promise((ok, no) => rd.readEntries(ok, no));
+    if (!batch.length) break;
+    for (const c of batch) await entryFiles(c, out);
+  }
+}
+
+// 7: right button (window/level); 9: the second press of a double click (pointerdown has no click
+// count, mousedown's `detail` comes after it). Touch: a finger held still is the right button, two
+// fingers dragged up or down are the wheel (over the sidebar it scrolls)
+let lastDown = { t: -1e9, x: 0, y: 0 };
+const fingers = new Map();   // pointerId -> [clientX, clientY]
+let holdT = 0, holdAt = [0, 0], twoY = null, twoSteps = 0;   // twoY: start of a two-finger drag
+const centre = () => {
+  let x = 0, y = 0;
+  for (const [fx, fy] of fingers.values()) { x += fx; y += fy; }
+  return [x / fingers.size, y / fingers.size];
+};
+const twoStart = () => { [, twoY] = centre(); twoSteps = 0; };   // again when a finger comes or goes
+cv.onpointerdown = e => {
+  cv.setPointerCapture(e.pointerId);
+  const touch = e.pointerType === "touch";
+  if (touch) {
+    fingers.set(e.pointerId, [e.clientX, e.clientY]);
+    clearTimeout(holdT);
+    if (fingers.size > 1) {
+      if (twoY === null) { send(EV.up); const [x, y] = centre(); send(EV.move, ...pos({ clientX: x, clientY: y })); }
+      return twoStart();
+    }
+  }
+  const tol = touch ? 25 : 5, near = Math.abs(e.clientX - lastDown.x) < tol && Math.abs(e.clientY - lastDown.y) < tol;
+  const double = e.button === 0 && near && e.timeStamp - lastDown.t < 500;
+  lastDown = e.button === 0 && !double ? { t: e.timeStamp, x: e.clientX, y: e.clientY } : { t: -1e9, x: 0, y: 0 };
+  send(e.button === 2 ? EV.right : double ? EV.double : EV.down, ...pos(e));
+  if (touch && !double && !repeatT) {   // not on a held -/+ button, it repeats instead
+    holdAt = [e.clientX, e.clientY];
+    holdT = setTimeout(() => { send(EV.up); send(EV.right, ...pos(e)); navigator.vibrate?.(10); }, 400);
+  }
+};
+cv.oncontextmenu = e => e.preventDefault();
+cv.onpointermove = e => {
+  if (e.pointerType === "touch") {
+    if (!fingers.has(e.pointerId)) return;
+    fingers.set(e.pointerId, [e.clientX, e.clientY]);
+    if (twoY !== null) {
+      if (fingers.size < 2) return;
+      const n = Math.trunc((twoY - centre()[1]) / 20);   // a slice per 20 CSS pixels, upwards = higher
+      for (; twoSteps < n; twoSteps++) send(EV.wheel, 1);
+      for (; twoSteps > n; twoSteps--) send(EV.wheel, -1);
+      return;
+    }
+    if (Math.hypot(e.clientX - holdAt[0], e.clientY - holdAt[1]) > 10) clearTimeout(holdT);
+  }
+  send(EV.move, ...pos(e));
+};
+cv.onpointerup = cv.onpointercancel = e => {
+  if (e.pointerType === "touch") {
+    if (!fingers.delete(e.pointerId)) return;
+    clearTimeout(holdT);
+    if (twoY !== null) { if (fingers.size) twoStart(); else twoY = null; return; }   // the rest of it is ignored
+  }
+  send(EV.up);
+};
+cv.addEventListener("wheel", e => { e.preventDefault(); send(EV.wheel, e.deltaY > 0 ? 1 : -1); }, { passive: false });
+// every key goes to the app (app.key_bindings; it also types into a field being edited), except
+// Space: the peek key, held here
+addEventListener("keydown", e => {
+  if (!opened) return;
+  if (e.key === " ") { e.preventDefault(); if (!e.repeat) send(EV.peek, 1); return; }
+  const [p, n] = encode(e.key), r = X.nv_app_key(h, p, n, (e.shiftKey ? 1 : 0) | (e.ctrlKey || e.metaKey ? 2 : 0)); X.free(p);
+  if (r === 1) { e.preventDefault(); update(); }   // handled (Cmd/Ctrl+S: the browser's own Save page is skipped); 2 = quit: not in a page
+});
+addEventListener("keyup", e => { if (opened && e.key === " ") send(EV.peek, 0); });
+addEventListener("resize", resize);
+document.addEventListener("fullscreenchange", () => { if (h) { X.nv_app_set_fullscreen(h, document.fullscreenElement ? 1 : 0); send(EV.resize, cv.width, cv.height); } });
+// Dropped files wait here while the app's drop popup asks what to do with them (on "Add overlay..."
+// it answers at once); the answer is a request "drop_image", "drop_grid", "drop_overlay" or
+// "drop_cancel". Without a viewer (the hint) they open as the image. The files and folder entries
+// are taken during the event (the browser empties dataTransfer after it); folders are walked when
+// chosen.
+let dropped = null;
+addEventListener("dragover", e => e.preventDefault());
+addEventListener("drop", e => {
+  e.preventDefault();
+  const files = [...e.dataTransfer.files], entries = [...e.dataTransfer.items || []].map(i => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
+  if (!files.length) return;
+  if (!opened) return openEntries({ files, entries }, openFiles);
+  dropped = { files, entries };
+  X.nv_app_drop_pending(h, ...pos(e));
+  update();
+});
+const openDropped = open => { const d = dropped; dropped = null; if (d) openEntries(d, open); };
+// `open` (openFiles, appendFiles or addOverlays) gets the files, those in dropped folders included
+async function openEntries(d, open) {
+  let files = d.files;
+  if (d.entries.some(i => i.isDirectory)) {
+    files = [];
+    try { for (const it of d.entries) await entryFiles(it, files); } catch (err) { return say("cannot read folder: " + err.message); }
+  }
+  return open(files);
+}
+$("hint").onclick = () => $("file").click();
+// Templates and atlases: fetched when chosen (the browser caches them), not part of the page.
+// `library` comes from the local data/index.txt or the built-in list.
+function setLibrary() {
+  if (!h) return;
+  const [tp, tn] = encode(library.templates.join("\n")), [ap, an] = encode(library.atlases.join("\n"));
+  X.nv_app_set_library(h, tp, tn, ap, an); X.free(tp); X.free(ap);
+  send(EV.resize, cv.width, cv.height);
+}
+async function fetchData(kind, name) {
+  const file = name + ".nii.gz", res = await fetch(`${dataBase}${kind}/${file}`);
+  if (!res.ok) throw new Error(res.status + " " + res.statusText);
+  return new File([await res.arrayBuffer()], file);
+}
+async function openTemplate(i) {
+  const name = library.templates[i]; if (name === undefined) return;
+  try { await openFiles([await fetchData("templates", name)]); } catch (err) { say(name + ": " + err.message); }
+}
+async function addAtlas(i) {
+  const name = library.atlases[i]; if (name === undefined) return;
+  try {
+    const slot = await addOverlay(await fetchData("atlases", name));
+    if (slot >= 0) { X.nv_app_overlay_atlas(h, slot); send(EV.resize, cv.width, cv.height); }
+  } catch (err) { alert(name + ": " + err.message); }
+}
+// Tools: plugins (scripts added by `node web/build.mjs --plugin <dir>`) register buttons for the
+// sidebar. A click runs `run({name, data})` on the shown image as an uncompressed .nii (`name`: its
+// title), one tool at a time; the tool shows its results with the functions below.
+const tools = [];
+let toolBusy = false;
+function setTools() {
+  if (!h) return;
+  const [p, n] = encode(tools.map(t => t.name.replace(/\n/g, " ")).join("\n")); X.nv_app_set_tools(h, p, n); X.free(p);
+  send(EV.resize, cv.width, cv.height);
+}
+function toolStatus(text) {
+  if (!h) return;
+  const [p, n] = encode(text); X.nv_app_tool_status(h, p, n); X.free(p);
+  send(EV.resize, cv.width, cv.height);
+}
+async function runTool(i) {
+  const t = tools[i];
+  if (!t || !opened) return;
+  if (toolBusy) return toolStatus("busy, try again when it is done");
+  const lp = X.malloc(4), p = X.nv_app_cell_nifti(h, -1, lp) >>> 0, n = new Uint32Array(X.memory.buffer, lp, 1)[0];
+  const np = p ? X.nv_app_cell_name(h, -1, lp) >>> 0 : 0, nn = new Uint32Array(X.memory.buffer, lp, 1)[0];
+  const name = np ? new TextDecoder().decode(mem(np, nn)) : "image";
+  X.free(lp);
+  if (!p) return alert("out of memory");
+  const data = new Uint8Array(X.memory.buffer.slice(p, p + n)); X.free(p);
+  toolBusy = true;
+  try { await t.run({ name, data }); } catch (err) { toolStatus(t.name + ": " + (err.message || err)); }
+  finally { toolBusy = false; }
+}
+const toFile = (data, name) => data instanceof File ? data : new File([data], name);
+window.niftiview = {
+  registerTool(name, run) { tools.push({ name, run }); setTools(); },
+  status: toolStatus,   // the line under the tool buttons; "" hides it
+  // NIfTI bytes (any format the viewer reads) or a File; the overlay goes over every image
+  addOverlay: (data, name) => addOverlay(toFile(data, name)),
+  addImage: (data, name) => addCells([toFile(data, name)]),   // into the grid
+  open: (data, name) => openFiles([toFile(data, name)]),   // instead of what is shown
+};
+
+(async () => {   // start with the template ch2; a dropped or picked file replaces it
+  let index = await fetch("data/index.txt").then(r => r.ok ? r.text() : "", () => "");
+  if (index.trim()) dataBase = "data/"; else index = dataFiles.map(f => f + ".nii.gz").join("\n");
+  for (const line of index.split(/\r?\n/)) {
+    const m = /^(templates|atlases)\/([^/]+)\.nii\.gz$/.exec(line.trim());
+    if (m) library[m[1]].push(m[2]);
+  }
+  library.templates.sort((a, b) => (a === "ch2" ? -1 : b === "ch2" ? 1 : 0));   // ch2 first
+  setLibrary();
+  if (opening) return;   // a file is opened meanwhile
+  const first = library.templates.includes("ch2") ? "ch2" : library.templates[0];
+  if (first === undefined) return;   // no data/ next to the page: the hint stays
+  say("loading " + first + " ...");
+  try {
+    const file = await fetchData("templates", first);
+    if (!opening) await openFiles([file]);
+  } catch (err) { say("Drop NIfTI files or a DICOM folder here, or click to pick files. (" + first + ": " + err.message + ")"); }
+})();
+$("file").onchange = e => { openFiles(e.target.files); e.target.value = ""; };
+$("ovfile").onchange = e => { const fs = [...e.target.files]; e.target.value = ""; addOverlays(fs); };
+</script>
+</body>
+</html>
