@@ -37,7 +37,7 @@ niftiview-app
 Some extra steps to make NiftiView feel like a macOS app are provided [here](https://github.com/codingfisch/niftiview-app/blob/main/install.md) 🛠️
 
 ### Bugfixes 🐛
-- If the app does not start, missing packages can be the issue. To fix that:
-  - On Linux: Run `sudo apt install libcairo2-dev pkg-config python3-dev`
-  - On macOS: Run `brew install cairo pkg-config tcl-tk python-tk`
+- If the app does not start, missing system packages (like `tkinter` or `cairo`) can be the issue. To fix that:
+  - On Linux: Run `sudo apt install python3-tk libcairo2-dev pkg-config python3-dev`
+  - On macOS (Homebrew): Run `brew install python-tk@3.12 cairo pkg-config` (matching your Python version)
 - If the app [looks grainy](https://github.com/ContinuumIO/anaconda-issues/issues/6833) in a conda env, run `conda install -c conda-forge tk=*=xft_*` to fix it

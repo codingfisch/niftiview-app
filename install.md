@@ -21,7 +21,7 @@ This manual provides **additional instructions** to make NiftiView
 - Move `NiftiView.bin` to an appropriate location
   - Admin users: I recommend `/usr/local/bin` but Linux users often have own opinions 🤓
   - Regular users: I recommend `~/.local/bin`...
-- Download `niftiview.png` [here](https://github.com/codingfisch/niftiview_app/blob/main/niftiview-app/data/niftiview.png) and move it to
+- Download `niftiview.png` [here](https://github.com/codingfisch/niftiview-app/blob/main/niftiview_app/data/niftiview.png) and move it to
   - `/usr/share/icons` if you saved `NiftiView.bin` in `/usr/local/bin`
   - `~/.local/share/icons` if you saved `NiftiView.bin` in `~/.local/bin`
 - Open a terminal and then run...
@@ -49,7 +49,7 @@ Type=Application;
   - Enter `niftiview-app "$@"` in the script
   - Go to **File > Save** and name it `NiftiView`
   - Save it in the **Applications** folder
-- Download `niftiview.icns` [here](https://github.com/codingfisch/niftiview_app/blob/main/niftiview-app/data/niftiview.icns)
+- Download `niftiview.icns` [here](https://github.com/codingfisch/niftiview-app/blob/main/niftiview_app/data/niftiview.icns)
 - Right-click on the NiftiView file in the **Applications** folder, **Get info**, drag `niftiview.icns` to the small icon at the top left
 - Make it the standard app for `.nii` files 🧠 
   - Right-click on a `.nii` file, **Get info**, **Open with**, select **NiftiView**, check **Change All** 🏁

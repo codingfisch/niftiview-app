@@ -1,7 +1,7 @@
 import unittest
 
 from niftiview_app.main import NiftiView
-from niftiview_app.utils import Config
+from niftiview.config import Config
 
 
 class TestCBar(unittest.TestCase):

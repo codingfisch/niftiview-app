@@ -1,10 +1,9 @@
-__version__ = '1.0.2'
+__version__ = '1.0.3'
 import sv_ttk
 import numpy as np
 from sys import argv
 from copy import deepcopy
 from PIL import Image, ImageTk
-from platform import system
 from functools import partial
 from webbrowser import open_new_tab
 
@@ -34,7 +33,7 @@ TUTORIAL_URL = 'https://youtu.be/OVUy_wd98Ps'
 HOMEPAGE_URL = 'https://github.com/codingfisch/niftiview-app'
 AUTHOR_URL = 'https://github.com/codingfisch'
 RELEASE_URL = f'{HOMEPAGE_URL}/releases/tag/v{__version__}'
-CMD_KEY = 'Meta' if system() == 'Darwin"' else 'Control'
+CMD_KEY = 'Control'
 
 
 class InputFrame(Frame, TkinterDnD.DnDWrapper):

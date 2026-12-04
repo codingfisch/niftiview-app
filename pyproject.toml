@@ -1,6 +1,6 @@
 [tool.poetry]
 name = 'niftiview-app'
-version = '1.0.2'
+version = '1.0.3'
 description = 'Standalone app for viewing volumetric images 🧠 based on Python'
 authors = ['codingfisch <l_fisc17@wwu.de>']
 license = 'MIT'
@@ -15,11 +15,11 @@ include = ['data/*']
 
 [tool.poetry.dependencies]
 python = '^3.9'
-niftiview = '>=1.0.0'
+niftiview = '>=1.0.0,<2'
 dcm2niix = '*'
+pillow = '<12'  # colorbar uses a Pillow-internal API that breaks in newer versions
 sv-ttk = '*'
-tkinterdnd2 = { version = "*", markers = "sys_platform != 'darwin'" }
-tkinterdnd2-universal = { version = "*", markers = "sys_platform == 'darwin'" }
+tkinterdnd2 = '>=0.4'
 
 [tool.poetry.scripts]
 niftiview-app = 'niftiview_app.main:main'
