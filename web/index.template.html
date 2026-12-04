@@ -152,9 +152,9 @@ async function viewer() {
   if (h) return true;
   h = X.nv_app_start(cv.width || 1, cv.height || 1);
   if (!h) { say("cannot start viewer (out of memory)"); return false; }
-  loadPrefs();
   setLibrary();
   setTools();
+  loadPrefs();
   return true;
 }
 // after a base image was opened: the viewer shows (instead of the hint), named `title`

@@ -511,6 +511,15 @@ test "menu: the platform's tools are buttons, their status a line" {
     try tst.expectEqual(@as(?Request, null), a.takeRequest());
 }
 
+test "menu: registering tools opens the sidebar by default" {
+    var a = try App.init(tst.allocator, small(), null, 800, 1200);
+    defer a.deinit();
+    try tst.expect(!a.menu);
+    const tools = [_][]const u8{"Brain extraction"};
+    a.setTools(&tools);
+    try tst.expect(a.menu);
+}
+
 test "buttons: coordinate system, fullscreen, sidebar, crosshair" {
     var a = try testApp(tst.allocator, small(), null, 800, 1200);
     defer a.deinit();

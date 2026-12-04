@@ -1056,6 +1056,7 @@ pub const App = struct {
 
     // the strings are not copied: keep them alive while they are set
     pub fn setTools(a: *App, tools: []const []const u8) void {
+        if (a.tools.len == 0 and tools.len > 0) a.menu = true;
         a.tools = tools;
     }
 
