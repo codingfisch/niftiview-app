@@ -10,10 +10,14 @@
   html, body { margin:0; height:100%; background:#000; color:#888; font:14px system-ui, sans-serif; }
   canvas { position:fixed; inset:0; width:100vw; height:100vh; touch-action:none; -webkit-touch-callout:none; user-select:none; image-rendering:pixelated; display:none; }
   #hint { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; text-align:center; }
+  #rotate { display:none; position:fixed; left:50%; bottom:12px; transform:translateX(-50%); background:rgba(24,24,24,.92); color:#ddd; border:1px solid #444; border-radius:999px; padding:6px 12px; font-size:13px; white-space:nowrap; align-items:center; gap:8px; z-index:10; }
+  #rotate button { background:none; border:0; color:#999; font:inherit; cursor:pointer; padding:0 2px; line-height:1; }
+  @media (orientation: portrait) and (max-width: 600px) { #rotate:not(.off) { display:flex; } }
 </style>
 </head>
 <body>
 <div id="hint">Drop NIfTI files (several are shown side by side; a .hdr together with its .img) or a DICOM folder here, or click to pick files. Everything else is in the sidebar on the left. Nothing is uploaded.</div>
+<div id="rotate">Rotate to landscape for sidebar &amp; tools <button type="button" aria-label="Dismiss">&times;</button></div>
 <canvas id="cv"></canvas>
 <input id="file" type="file" hidden multiple>
 <input id="ovfile" type="file" hidden multiple>
@@ -313,7 +317,8 @@ async function entryFiles(entry, out) {
 // fingers dragged up or down are the wheel (over the sidebar it scrolls)
 let lastDown = { t: -1e9, x: 0, y: 0 };
 const fingers = new Map();   // pointerId -> [clientX, clientY]
-let holdT = 0, holdAt = [0, 0], twoY = null, twoSteps = 0;   // twoY: start of a two-finger drag
+let holdT = 0, holdAt = [0, 0], twoY = null, twoSteps = 0, sbTouch = null;   // twoY: start of a two-finger drag; sbTouch: 1-finger sidebar scroll
+$("rotate").querySelector("button").onclick = () => $("rotate").classList.add("off");
 const centre = () => {
   let x = 0, y = 0;
   for (const [fx, fy] of fingers.values()) { x += fx; y += fy; }
@@ -327,8 +332,14 @@ cv.onpointerdown = e => {
     fingers.set(e.pointerId, [e.clientX, e.clientY]);
     clearTimeout(holdT);
     if (fingers.size > 1) {
+      sbTouch = null;
       if (twoY === null) { send(EV.up); const [x, y] = centre(); send(EV.move, ...pos({ clientX: x, clientY: y })); }
       return twoStart();
+    }
+    const [px, py] = pos(e);
+    if (h && X.nv_app_sidebar_scrolls(h, px)) {
+      sbTouch = { id: e.pointerId, y: e.clientY, steps: 0, scrolled: false, px, py };
+      return;
     }
   }
   const tol = touch ? 25 : 5, near = Math.abs(e.clientX - lastDown.x) < tol && Math.abs(e.clientY - lastDown.y) < tol;
@@ -352,6 +363,16 @@ cv.onpointermove = e => {
       for (; twoSteps > n; twoSteps--) send(EV.wheel, -1);
       return;
     }
+    if (sbTouch && e.pointerId === sbTouch.id) {
+      const dy = sbTouch.y - e.clientY;
+      if (!sbTouch.scrolled && Math.abs(dy) > 10) { sbTouch.scrolled = true; send(EV.move, sbTouch.px, sbTouch.py); }
+      if (sbTouch.scrolled) {
+        const n = Math.trunc(dy / 24);
+        for (; sbTouch.steps < n; sbTouch.steps++) send(EV.wheel, 1);
+        for (; sbTouch.steps > n; sbTouch.steps--) send(EV.wheel, -1);
+      }
+      return;
+    }
     if (Math.hypot(e.clientX - holdAt[0], e.clientY - holdAt[1]) > 10) clearTimeout(holdT);
   }
   send(EV.move, ...pos(e));
@@ -360,6 +381,11 @@ cv.onpointerup = cv.onpointercancel = e => {
   if (e.pointerType === "touch") {
     if (!fingers.delete(e.pointerId)) return;
     clearTimeout(holdT);
+    if (sbTouch && e.pointerId === sbTouch.id) {
+      const t = sbTouch; sbTouch = null;
+      if (!t.scrolled && e.type === "pointerup") { send(EV.down, t.px, t.py); send(EV.up); }
+      return;
+    }
     if (twoY !== null) { if (fingers.size) twoStart(); else twoY = null; return; }   // the rest of it is ignored
   }
   send(EV.up);

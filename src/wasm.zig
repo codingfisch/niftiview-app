@@ -121,6 +121,11 @@ export fn nv_app_tool_status(s: *Instance, p: [*]const u8, n: usize) void {
     s.app.tool_status.set(p[0..n]);
 }
 
+// 1 when `x` is over a scrollable sidebar (touch uses one-finger drag to scroll it)
+export fn nv_app_sidebar_scrolls(s: *Instance, x: i32) u32 {
+    return if (s.app.overMenu(x) and s.app.menuScrollMax() > 0) 1 else 0;
+}
+
 // cell `k` (negative: the one shown or last clicked) as an uncompressed NIfTI-1 file in `malloc`
 // memory, as stored (orientation, data type, all volumes); null when out of memory or no such cell
 export fn nv_app_cell_nifti(s: *Instance, k: i32, len: *u32) ?[*]u8 {

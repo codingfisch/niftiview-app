@@ -1034,6 +1034,18 @@ test "UI scale: the sliders fill what the tallest tab leaves free (at least `sli
     try tst.expectEqual(sliders.y -| a.dp(4), tallest); // no gap below the tallest tab
 }
 
+test "sidebar: hides sliders in a short window so tab rows keep room" {
+    var a = try testApp(tst.allocator, small(), null, 850, 360);
+    defer a.deinit();
+    const lib = [_][]const u8{"ch2"};
+    const tools = [_][]const u8{ "Brain extraction (deepbet)", "Save brain and mask" };
+    a.setLibrary(&lib, &lib);
+    a.setTools(&tools);
+    const sb = a.sidebar();
+    try tst.expectEqual(@as(u32, 0), sb.sliders.h);
+    try tst.expectEqual(sb.about.y -| a.dp(4), sb.rows_limit);
+}
+
 test "UI scale: nonsense scales fall back to 1, huge ones are capped" {
     var a = try testApp(tst.allocator, small(), null, 800, 600);
     defer a.deinit();

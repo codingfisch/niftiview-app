@@ -1813,7 +1813,9 @@ pub const App = struct {
         // rows scroll then), at most everything below the tabs
         const ends = a.tabRowsEnd(x, w, rows_top);
         const free = about.y -| (ends.tallest + a.dp(4));
-        const sh = @min(@max(free, a.dp(slider_block)), about.y -| rows_top);
+        const avail = about.y -| rows_top;
+        // hide the sliders when they would leave fewer than four rows for the open tab
+        const sh = if (avail < a.dp(slider_block + 4 * (row_h + row_gap))) 0 else @min(@max(free, a.dp(slider_block)), avail);
         const sliders: Rect = .{ .x = x, .y = about.y - sh, .w = w, .h = sh -| a.dp(4) };
         return .{
             .input = open,
