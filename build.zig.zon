@@ -1,6 +1,6 @@
 .{
     .name = .niftiview_app,
-    .version = "2.0.0",
+    .version = "2.1.0",
     .minimum_zig_version = "0.17.1",
     .fingerprint = 0x3b020dadd10f4fbb,
     .dependencies = .{
