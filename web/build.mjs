@@ -14,8 +14,11 @@ fs.copyFileSync(new URL('../zig-out/bin/niftiview.wasm', here), path.join(out, '
 const icon = fs.readFileSync(new URL('../src/native/icon.png', here));
 const args = process.argv.slice(2);
 const plugins = args.flatMap((a, i) => (args[i - 1] === '--plugin' ? [path.resolve(a)] : []));
+// the viewer module goes into the page's script (one file, no 'self' scripts in the CSP)
+const viewer = fs.readFileSync(new URL('viewer.mjs', here), 'utf8').replace(/^export /m, '');
 let html = fs.readFileSync(new URL('index.template.html', here), 'utf8')
-  .replace('__ICON_BASE64__', () => icon.toString('base64'));
+  .replace('__ICON_BASE64__', () => icon.toString('base64'))
+  .replace(/^\/\*__VIEWER__.*\*\/$/m, () => viewer);
 fs.mkdirSync(path.join(out, 'data'));
 fs.writeFileSync(path.join(out, 'data', 'index.txt'), ''); // no data: an empty index, no 404
 for (const dir of plugins) {
